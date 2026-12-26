@@ -1,11 +1,45 @@
 {
-  "name": "bioclim-synth",
+  "name": "@themoonlightlabs/bioclim-synth",
   "version": "1.0.0",
   "type": "module",
-  "description": "Cross-disciplinary Biotech & Climate-Tech Literature Synthesizer backed by live EuropePMC and arXiv APIs.",
+  "description": "Cross-disciplinary Biotech & Climate-Tech Literature Synthesizer backed by live EuropePMC, arXiv, and OpenAlex APIs.",
+  "exports": {
+    ".": "./src/app.mjs",
+    "./scoring": "./src/scoring.mjs",
+    "./briefs": "./src/briefs.mjs"
+  },
+  "files": [
+    "src/",
+    "README.md",
+    "LICENSE",
+    "openapi.json"
+  ],
   "scripts": {
     "test": "node --test tests/*.test.mjs",
     "build:worker": "node scripts/build-worker.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "biotech",
+    "climate-tech",
+    "europepmc",
+    "arxiv",
+    "openalex",
+    "open-science",
+    "cloudflare-workers"
+  ],
+  "homepage": "https://themoonlightlabs.github.io/bioclim-synth/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TheMoonlightLabs/bioclim-synth.git"
+  },
+  "bugs": {
+    "url": "https://github.com/TheMoonlightLabs/bioclim-synth/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "license": "MIT"
 }
