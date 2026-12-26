@@ -7,16 +7,20 @@ import { searchArxiv } from "./sources/arxiv.mjs";
 import { searchOpenAlex } from "./sources/openalex.mjs";
 import { deduplicatePapers, scorePaper, sortPapers } from "./scoring.mjs";
 import { SYNTHESIS_BRIEFS } from "./briefs.mjs";
+import { buildBioclimWellKnownX402, authorizeBioclimBatch } from "./paygate.mjs";
 
 const VERSION = "1.1.0";
 const REPO_URL = "https://github.com/TheMoonlightLabs/bioclim-synth";
 const PAGES_URL = "https://themoonlightlabs.github.io/bioclim-synth/";
 const MAX_QUERY_LEN = 300;
+const MAX_BATCH_BODY_BYTES = 64 * 1024;
+const MAX_BATCH_QUERIES = 10;
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, PAYMENT-SIGNATURE",
+  "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE",
 };
 
 function jsonResponse(payload, status = 200, extraHeaders = {}) {
@@ -54,7 +58,7 @@ export function toBibTeX(paper) {
   return lines.join("\n");
 }
 
-export async function handleRequest(request, { fetchImpl = fetch } = {}) {
+export async function handleRequest(request, { fetchImpl = fetch, env = {} } = {}) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
 
@@ -62,8 +66,71 @@ export async function handleRequest(request, { fetchImpl = fetch } = {}) {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
 
+  if (request.method === "POST" && path === "/api/batch-search") {
+    const cl = Number(request.headers.get("content-length") || 0);
+    if (Number.isFinite(cl) && cl > MAX_BATCH_BODY_BYTES) {
+      return jsonResponse({ ok: false, error: `Payload exceeds ${MAX_BATCH_BODY_BYTES} bytes.` }, 413);
+    }
+    const rawText = await request.text();
+    if (new TextEncoder().encode(rawText).length > MAX_BATCH_BODY_BYTES) {
+      return jsonResponse({ ok: false, error: `Payload exceeds ${MAX_BATCH_BODY_BYTES} bytes.` }, 413);
+    }
+
+    const auth = await authorizeBioclimBatch(request, env, fetchImpl);
+    if (!auth.ok) {
+      return jsonResponse(auth.body, auth.status, { "PAYMENT-REQUIRED": auth.headerValue });
+    }
+
+    let body;
+    try {
+      body = JSON.parse(rawText);
+    } catch {
+      return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400);
+    }
+    if (!body || !Array.isArray(body.queries) || body.queries.length === 0) {
+      return jsonResponse({ ok: false, error: "Request must include a non-empty 'queries' array." }, 400);
+    }
+    if (body.queries.length > MAX_BATCH_QUERIES) {
+      return jsonResponse({ ok: false, error: `Batch exceeds maximum of ${MAX_BATCH_QUERIES} queries.` }, 400);
+    }
+
+    const limit = Math.max(1, Math.min(15, Number.parseInt(body.limit || "8", 10) || 8));
+    const sortBy = ["signal", "recent", "citations"].includes(body.sort) ? body.sort : "signal";
+    const results = [];
+    for (const rawQ of body.queries) {
+      const q = typeof rawQ === "string" ? rawQ.trim() : "";
+      if (!q || q.length > MAX_QUERY_LEN) {
+        return jsonResponse({ ok: false, error: `Each query must be a non-empty string <= ${MAX_QUERY_LEN} chars.` }, 400);
+      }
+      const perSource = Math.ceil(limit * 0.6);
+      const settled = await Promise.all(
+        ["europepmc", "arxiv", "openalex"].map(async (src) => {
+          try {
+            if (src === "europepmc") return { source: src, ok: true, ...(await searchEuropePmc(q, { limit: perSource, fetchImpl })) };
+            if (src === "openalex") return { source: src, ok: true, ...(await searchOpenAlex(q, { limit: perSource, fetchImpl })) };
+            return { source: src, ok: true, ...(await searchArxiv(q, { limit: perSource, fetchImpl })) };
+          } catch (err) {
+            return { source: src, ok: false, error: err?.message || "Upstream error", items: [] };
+          }
+        })
+      );
+      const papers = sortPapers(deduplicatePapers(settled.flatMap((s) => s.items)).map((p) => scorePaper(p)), sortBy).slice(0, limit);
+      results.push({ query: q, count: papers.length, papers });
+    }
+
+    return jsonResponse(
+      { ok: true, rail: auth.rail, count: results.length, results },
+      200,
+      auth.paymentResponseHeader ? { "PAYMENT-RESPONSE": auth.paymentResponseHeader } : {}
+    );
+  }
+
   if (request.method !== "GET") {
     return jsonResponse({ ok: false, error: "Method not allowed" }, 405);
+  }
+
+  if (path === "/.well-known/x402") {
+    return jsonResponse(buildBioclimWellKnownX402(env), 200);
   }
 
   if (path === "/") {
@@ -139,8 +206,10 @@ export async function handleRequest(request, { fetchImpl = fetch } = {}) {
       endpoints: [
         "GET /",
         "GET /health",
+        "GET /.well-known/x402",
         "GET /api/briefs",
         "GET /api/search?q=<query>&sources=europepmc,arxiv,openalex&limit=15&sort=signal|recent|citations",
+        "POST /api/batch-search (x402 v2 / API key, max 10 queries)",
       ],
       briefCount: SYNTHESIS_BRIEFS.length,
     });
