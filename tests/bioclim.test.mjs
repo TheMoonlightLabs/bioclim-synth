@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { normalizeEuropePmcItem, cleanScientificText } from "../src/sources/europepmc.mjs";
 import { parseArxivAtom } from "../src/sources/arxiv.mjs";
+import { reconstructOpenAlexAbstract, normalizeOpenAlexWork } from "../src/sources/openalex.mjs";
 import { deduplicatePapers, scorePaper, sortPapers } from "../src/scoring.mjs";
 import { handleRequest, toBibTeX } from "../src/app.mjs";
 
@@ -177,4 +178,40 @@ test("toBibTeX formats valid BibTeX entry", () => {
   });
   assert.ok(bib.includes("@article{dronsella2025,"));
   assert.ok(bib.includes("doi = {10.1038/s41564-025-01941-9}"));
+});
+
+test("reconstructOpenAlexAbstract & normalizeOpenAlexWork handle inverted index", () => {
+  const abstract = reconstructOpenAlexAbstract({
+    Engineered: [0],
+    methanotrophs: [1],
+    capture: [2],
+    methane: [3],
+  });
+  assert.equal(abstract, "Engineered methanotrophs capture methane");
+
+  const norm = normalizeOpenAlexWork({
+    id: "https://openalex.org/W12345",
+    doi: "https://doi.org/10.1000/oa-1",
+    display_name: "Methanotroph Climate Mitigation",
+    publication_year: 2025,
+    cited_by_count: 12,
+    open_access: { is_oa: true },
+    authorships: [{ author: { display_name: "Alice Lin" } }],
+    abstract_inverted_index: { Methane: [0], removal: [1] },
+  });
+  assert.equal(norm.source, "openalex");
+  assert.equal(norm.doi, "10.1000/oa-1");
+  assert.equal(norm.abstract, "Methane removal");
+  assert.equal(norm.isOpenAccess, true);
+});
+
+test("GET / serves HTML dashboard and /health includes canonical repo_url", async () => {
+  const rootRes = await handleRequest(new Request("https://example.test/"));
+  assert.equal(rootRes.status, 200);
+  assert.ok(rootRes.headers.get("Content-Type").includes("text/html"));
+
+  const healthRes = await handleRequest(new Request("https://example.test/health"));
+  const health = await healthRes.json();
+  assert.equal(health.repo_url, "https://github.com/TheMoonlightLabs/bioclim-synth");
+  assert.ok(health.sources.includes("openalex"));
 });
