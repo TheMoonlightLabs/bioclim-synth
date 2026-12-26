@@ -655,6 +655,181 @@ const SYNTHESIS_BRIEFS = [
   }
 ];
 
+// --- src/paygate.mjs ---
+/**
+ * Zero-dependency x402 v2 (/verify + /settle + PAYMENT-RESPONSE) + timing-safe Stripe API-key gate
+ * for BioClim-Synth. Derived from https://github.com/TheMoonlightLabs/x402-paygate
+ */
+
+const PAYGATE_FACILITATOR_URL = "https://x402.org/facilitator";
+const PAYGATE_NETWORK = "eip155:84532";
+const PAYGATE_USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+const PAYGATE_MAX_SIG_BYTES = 16 * 1024;
+const PAYGATE_FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+const paygateEncoder = new TextEncoder();
+const paygateDecoder = new TextDecoder("utf-8", { fatal: true });
+
+function paygateTimingSafeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const ba = paygateEncoder.encode(a);
+  const bb = paygateEncoder.encode(b);
+  let diff = ba.length ^ bb.length;
+  const max = Math.max(ba.length, bb.length);
+  for (let i = 0; i < max; i++) {
+    diff |= (i < ba.length ? ba[i] : 0) ^ (i < bb.length ? bb[i] : 0);
+  }
+  return diff === 0;
+}
+
+function paygateUtf8ToBase64(str) {
+  const bytes = paygateEncoder.encode(str);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function parsePaygateSignature(headerValue) {
+  if (typeof headerValue !== "string" || !headerValue.trim() || headerValue.length > PAYGATE_MAX_SIG_BYTES) {
+    return { ok: false, error: "Invalid or oversized PAYMENT-SIGNATURE header" };
+  }
+  try {
+    const bin = atob(headerValue.trim());
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const parsed = JSON.parse(paygateDecoder.decode(bytes), (k, v) => (PAYGATE_FORBIDDEN_KEYS.has(k) ? undefined : v));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, error: "PAYMENT-SIGNATURE must decode to a JSON object" };
+    }
+    if ((parsed.x402Version !== 1 && parsed.x402Version !== 2) || typeof parsed.scheme !== "string" || typeof parsed.network !== "string" || !parsed.payload || typeof parsed.payload !== "object") {
+      return { ok: false, error: "Malformed x402 payment payload" };
+    }
+    return { ok: true, payload: parsed };
+  } catch (err) {
+    return { ok: false, error: `Invalid PAYMENT-SIGNATURE: ${err.message}` };
+  }
+}
+
+function buildBioclimWellKnownX402(env = {}) {
+  const payTo = env.PAY_TO_ADDRESS || "0x0000000000000000000000000000000000000000";
+  const network = env.X402_NETWORK || PAYGATE_NETWORK;
+  const facilitator = env.X402_FACILITATOR_URL || PAYGATE_FACILITATOR_URL;
+  return {
+    x402Version: 2,
+    service: "bioclim-synth",
+    version: "1.1.0",
+    repo: "https://github.com/TheMoonlightLabs/bioclim-synth",
+    facilitator,
+    ownerConfigured: payTo !== "0x0000000000000000000000000000000000000000",
+    rails: {
+      x402: { enabled: true, network, asset: PAYGATE_USDC, facilitator },
+      stripe: { enabled: true, authHeaders: ["X-API-Key", "Authorization: Bearer <key>"] },
+    },
+    resources: [
+      {
+        route: "POST /api/batch-search",
+        description: "Batch federated biotech & climate-tech literature synthesis (up to 10 queries)",
+        scheme: "exact",
+        network,
+        asset: PAYGATE_USDC,
+        maxAmountRequired: "2000",
+        priceDisplay: "$0.002 USDC",
+        payTo,
+      },
+    ],
+  };
+}
+
+async function authorizeBioclimBatch(request, env = {}, fetchImpl = globalThis.fetch) {
+  const keys = (env.BIOCLIM_API_KEYS || "").split(",").map((k) => k.trim()).filter(Boolean);
+  const auth = request.headers.get("authorization") || "";
+  const apiKey = request.headers.get("x-api-key") || (auth.startsWith("Bearer ") ? auth.slice(7).trim() : "");
+  if (apiKey && keys.some((k) => paygateTimingSafeEqual(apiKey, k))) {
+    return { ok: true, rail: "api_key", paymentResponseHeader: null };
+  }
+
+  const payTo = env.PAY_TO_ADDRESS || "0x0000000000000000000000000000000000000000";
+  const network = env.X402_NETWORK || PAYGATE_NETWORK;
+  const facilitator = env.X402_FACILITATOR_URL || PAYGATE_FACILITATOR_URL;
+  const requirement = {
+    scheme: "exact",
+    network,
+    asset: PAYGATE_USDC,
+    payTo,
+    maxAmountRequired: "2000",
+    resource: request.url,
+    description: "Batch federated biotech & climate-tech literature synthesis (up to 10 queries)",
+    maxTimeoutSeconds: 60,
+  };
+  const challengeBody = {
+    x402Version: 2,
+    error: "Payment Required",
+    accepts: [requirement],
+    discovery: "/.well-known/x402",
+  };
+  const headerValue = paygateUtf8ToBase64(JSON.stringify(challengeBody));
+
+  const sigHdr = request.headers.get("payment-signature");
+  if (!sigHdr) {
+    return { ok: false, status: 402, body: challengeBody, headerValue };
+  }
+  const parsed = parsePaygateSignature(sigHdr);
+  if (!parsed.ok) {
+    return { ok: false, status: 402, body: { ...challengeBody, invalidReason: parsed.error }, headerValue };
+  }
+  try {
+    const vRes = await fetchImpl(`${facilitator.replace(/\/+$/, "")}/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        x402Version: parsed.payload.x402Version,
+        paymentPayload: parsed.payload,
+        paymentRequirements: requirement,
+      }),
+    });
+    const vData = vRes.ok ? await vRes.json() : null;
+    if (!vData?.isValid) {
+      return {
+        ok: false,
+        status: 402,
+        body: { ...challengeBody, invalidReason: vData?.invalidReason || "Facilitator rejected payment" },
+        headerValue,
+      };
+    }
+    const sRes = await fetchImpl(`${facilitator.replace(/\/+$/, "")}/settle`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        x402Version: parsed.payload.x402Version,
+        paymentPayload: parsed.payload,
+        paymentRequirements: requirement,
+      }),
+    });
+    const sData = sRes.ok ? await sRes.json() : null;
+    if (!sData?.success) {
+      return {
+        ok: false,
+        status: 402,
+        body: { ...challengeBody, invalidReason: sData?.errorReason || "Facilitator settlement failed" },
+        headerValue,
+      };
+    }
+    const paymentResponseHeader = paygateUtf8ToBase64(JSON.stringify({
+      success: true,
+      transaction: sData.transaction || null,
+      network: sData.network || network,
+    }));
+    return { ok: true, rail: "x402", payer: vData.payer || null, paymentResponseHeader };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 402,
+      body: { ...challengeBody, invalidReason: `Facilitator unreachable: ${err.message}` },
+      headerValue,
+    };
+  }
+}
+
 // --- src/app.mjs ---
 /**
  * BioClim-Synth HTTP API Router (Cloudflare Worker & Node.js compatible).
@@ -665,15 +840,19 @@ const SYNTHESIS_BRIEFS = [
 
 
 
+
 const VERSION = "1.1.0";
 const REPO_URL = "https://github.com/TheMoonlightLabs/bioclim-synth";
 const PAGES_URL = "https://themoonlightlabs.github.io/bioclim-synth/";
 const MAX_QUERY_LEN = 300;
+const MAX_BATCH_BODY_BYTES = 64 * 1024;
+const MAX_BATCH_QUERIES = 10;
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, PAYMENT-SIGNATURE",
+  "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE",
 };
 
 function jsonResponse(payload, status = 200, extraHeaders = {}) {
@@ -711,7 +890,7 @@ function toBibTeX(paper) {
   return lines.join("\n");
 }
 
-async function handleRequest(request, { fetchImpl = fetch } = {}) {
+async function handleRequest(request, { fetchImpl = fetch, env = {} } = {}) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
 
@@ -719,8 +898,71 @@ async function handleRequest(request, { fetchImpl = fetch } = {}) {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
 
+  if (request.method === "POST" && path === "/api/batch-search") {
+    const cl = Number(request.headers.get("content-length") || 0);
+    if (Number.isFinite(cl) && cl > MAX_BATCH_BODY_BYTES) {
+      return jsonResponse({ ok: false, error: `Payload exceeds ${MAX_BATCH_BODY_BYTES} bytes.` }, 413);
+    }
+    const rawText = await request.text();
+    if (new TextEncoder().encode(rawText).length > MAX_BATCH_BODY_BYTES) {
+      return jsonResponse({ ok: false, error: `Payload exceeds ${MAX_BATCH_BODY_BYTES} bytes.` }, 413);
+    }
+
+    const auth = await authorizeBioclimBatch(request, env, fetchImpl);
+    if (!auth.ok) {
+      return jsonResponse(auth.body, auth.status, { "PAYMENT-REQUIRED": auth.headerValue });
+    }
+
+    let body;
+    try {
+      body = JSON.parse(rawText);
+    } catch {
+      return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400);
+    }
+    if (!body || !Array.isArray(body.queries) || body.queries.length === 0) {
+      return jsonResponse({ ok: false, error: "Request must include a non-empty 'queries' array." }, 400);
+    }
+    if (body.queries.length > MAX_BATCH_QUERIES) {
+      return jsonResponse({ ok: false, error: `Batch exceeds maximum of ${MAX_BATCH_QUERIES} queries.` }, 400);
+    }
+
+    const limit = Math.max(1, Math.min(15, Number.parseInt(body.limit || "8", 10) || 8));
+    const sortBy = ["signal", "recent", "citations"].includes(body.sort) ? body.sort : "signal";
+    const results = [];
+    for (const rawQ of body.queries) {
+      const q = typeof rawQ === "string" ? rawQ.trim() : "";
+      if (!q || q.length > MAX_QUERY_LEN) {
+        return jsonResponse({ ok: false, error: `Each query must be a non-empty string <= ${MAX_QUERY_LEN} chars.` }, 400);
+      }
+      const perSource = Math.ceil(limit * 0.6);
+      const settled = await Promise.all(
+        ["europepmc", "arxiv", "openalex"].map(async (src) => {
+          try {
+            if (src === "europepmc") return { source: src, ok: true, ...(await searchEuropePmc(q, { limit: perSource, fetchImpl })) };
+            if (src === "openalex") return { source: src, ok: true, ...(await searchOpenAlex(q, { limit: perSource, fetchImpl })) };
+            return { source: src, ok: true, ...(await searchArxiv(q, { limit: perSource, fetchImpl })) };
+          } catch (err) {
+            return { source: src, ok: false, error: err?.message || "Upstream error", items: [] };
+          }
+        })
+      );
+      const papers = sortPapers(deduplicatePapers(settled.flatMap((s) => s.items)).map((p) => scorePaper(p)), sortBy).slice(0, limit);
+      results.push({ query: q, count: papers.length, papers });
+    }
+
+    return jsonResponse(
+      { ok: true, rail: auth.rail, count: results.length, results },
+      200,
+      auth.paymentResponseHeader ? { "PAYMENT-RESPONSE": auth.paymentResponseHeader } : {}
+    );
+  }
+
   if (request.method !== "GET") {
     return jsonResponse({ ok: false, error: "Method not allowed" }, 405);
+  }
+
+  if (path === "/.well-known/x402") {
+    return jsonResponse(buildBioclimWellKnownX402(env), 200);
   }
 
   if (path === "/") {
@@ -796,8 +1038,10 @@ async function handleRequest(request, { fetchImpl = fetch } = {}) {
       endpoints: [
         "GET /",
         "GET /health",
+        "GET /.well-known/x402",
         "GET /api/briefs",
         "GET /api/search?q=<query>&sources=europepmc,arxiv,openalex&limit=15&sort=signal|recent|citations",
+        "POST /api/batch-search (x402 v2 / API key, max 10 queries)",
       ],
       briefCount: SYNTHESIS_BRIEFS.length,
     });
@@ -886,7 +1130,7 @@ async function handleRequest(request, { fetchImpl = fetch } = {}) {
 }
 
 export default {
-  async fetch(request) {
-    return handleRequest(request);
+  async fetch(request, env) {
+    return handleRequest(request, { env });
   },
 };
