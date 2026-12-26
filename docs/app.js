@@ -7,6 +7,7 @@ const els = {
   queryInput: document.getElementById("query-input"),
   srcEuropePmc: document.getElementById("src-europepmc"),
   srcArxiv: document.getElementById("src-arxiv"),
+  srcOpenAlex: document.getElementById("src-openalex"),
   sortSelect: document.getElementById("sort-select"),
   briefsGrid: document.getElementById("briefs-grid"),
   resultsMeta: document.getElementById("results-meta"),
@@ -187,12 +188,13 @@ async function runSearch(query) {
   if (!q) return;
 
   switchTab("results");
-  els.resultsMeta.textContent = `Searching EuropePMC & arXiv for "${q}"...`;
+  els.resultsMeta.textContent = `Searching EuropePMC, arXiv & OpenAlex for "${q}"...`;
   els.resultsList.textContent = "";
 
   const sources = [];
   if (els.srcEuropePmc.checked) sources.push("europepmc");
   if (els.srcArxiv.checked) sources.push("arxiv");
+  if (els.srcOpenAlex?.checked) sources.push("openalex");
   if (sources.length === 0) sources.push("europepmc");
 
   const params = new URLSearchParams({
