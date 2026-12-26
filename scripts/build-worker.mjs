@@ -10,6 +10,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const files = [
   "src/sources/europepmc.mjs",
   "src/sources/arxiv.mjs",
+  "src/sources/openalex.mjs",
   "src/scoring.mjs",
   "src/briefs.mjs",
   "src/app.mjs",
