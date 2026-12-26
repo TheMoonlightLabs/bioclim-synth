@@ -238,6 +238,108 @@ async function searchArxiv(query, { limit = 10, fetchImpl = fetch } = {}) {
   return parseArxivAtom(xml);
 }
 
+// --- src/sources/openalex.mjs ---
+/**
+ * OpenAlex REST API client and record normalizer.
+ * Docs: https://docs.openalex.org/api-entities/works
+ */
+
+const OPENALEX_ENDPOINT = "https://api.openalex.org/works";
+
+/**
+ * Reconstruct plain-text abstract from OpenAlex abstract_inverted_index.
+ */
+function reconstructOpenAlexAbstract(invertedIndex) {
+  if (!invertedIndex || typeof invertedIndex !== "object") return "";
+  const pairs = [];
+  for (const [word, positions] of Object.entries(invertedIndex)) {
+    if (!Array.isArray(positions)) continue;
+    for (const pos of positions) {
+      if (Number.isInteger(pos) && pos >= 0) {
+        pairs.push([pos, word]);
+      }
+    }
+  }
+  if (pairs.length === 0) return "";
+  pairs.sort((a, b) => a[0] - b[0]);
+  return pairs.map((p) => p[1]).join(" ").trim();
+}
+
+/**
+ * Normalize an OpenAlex Work object into the unified BioClim-Synth paper schema.
+ */
+function normalizeOpenAlexWork(work) {
+  const rawDoi = work.doi ? String(work.doi).replace(/^https?:\/\/doi\.org\//i, "").trim().toLowerCase() : null;
+  const openAlexId = work.id ? String(work.id).replace(/^https?:\/\/openalex\.org\//i, "").trim() : null;
+  const authors = Array.isArray(work.authorships)
+    ? work.authorships
+        .map((a) => a?.author?.display_name)
+        .filter(Boolean)
+    : [];
+
+  const year = Number.isFinite(Number(work.publication_year)) ? Number(work.publication_year) : null;
+  const citations = Number.isFinite(Number(work.cited_by_count)) ? Number(work.cited_by_count) : 0;
+  const journal =
+    work.primary_location?.source?.display_name ||
+    work.host_venue?.display_name ||
+    "OpenAlex";
+
+  const categories = Array.isArray(work.concepts)
+    ? work.concepts
+        .slice(0, 5)
+        .map((c) => c?.display_name)
+        .filter(Boolean)
+    : [];
+
+  return {
+    id: rawDoi ? `doi:${rawDoi}` : openAlexId ? `openalex:${openAlexId}` : "openalex:unknown",
+    source: "openalex",
+    title: work.display_name || work.title || "Untitled",
+    authors: authors.slice(0, 12),
+    authorCount: authors.length,
+    year,
+    publishedDate: work.publication_date || (year ? `${year}-01-01` : null),
+    journal,
+    doi: rawDoi,
+    pmid: work.ids?.pmid ? String(work.ids.pmid).replace(/^https?:\/\/pubmed\.ncbi\.nlm\.nih\.gov\//i, "").replace(/\/$/, "") : null,
+    pmcid: null,
+    arxivId: null,
+    abstract: reconstructOpenAlexAbstract(work.abstract_inverted_index),
+    citations,
+    isOpenAccess: Boolean(work.open_access?.is_oa),
+    isPreprint: work.type === "preprint",
+    url: rawDoi ? `https://doi.org/${rawDoi}` : work.primary_location?.landing_page_url || work.id || null,
+    categories,
+  };
+}
+
+/**
+ * Search OpenAlex for scientific works.
+ */
+async function searchOpenAlex(query, { limit = 10, fetchImpl = fetch } = {}) {
+  const safeLimit = Math.max(1, Math.min(25, Number(limit) || 10));
+  const params = new URLSearchParams({
+    search: String(query || "").trim(),
+    "per-page": String(safeLimit),
+    mailto: "bioclim-synth@themoonlightlabs.org",
+  });
+
+  const res = await fetchImpl(`${OPENALEX_ENDPOINT}?${params.toString()}`, {
+    headers: { Accept: "application/json", "User-Agent": "BioClim-Synth/1.1" },
+  });
+
+  if (!res.ok) {
+    throw new Error(`OpenAlex HTTP ${res.status}`);
+  }
+
+  const data = await res.json();
+  const rawList = Array.isArray(data?.results) ? data.results : [];
+  return {
+    totalHits: Number(data?.meta?.count || rawList.length),
+    items: rawList.map(normalizeOpenAlexWork),
+  };
+}
+
 // --- src/scoring.mjs ---
 /**
  * Deduplication and Cross-Disciplinary / Overlooked Breakthrough Scoring Engine.
@@ -562,7 +664,10 @@ const SYNTHESIS_BRIEFS = [
 
 
 
-const VERSION = "1.0.0";
+
+const VERSION = "1.1.0";
+const REPO_URL = "https://github.com/TheMoonlightLabs/bioclim-synth";
+const PAGES_URL = "https://themoonlightlabs.github.io/bioclim-synth/";
 const MAX_QUERY_LEN = 300;
 
 const CORS_HEADERS = {
@@ -618,17 +723,81 @@ async function handleRequest(request, { fetchImpl = fetch } = {}) {
     return jsonResponse({ ok: false, error: "Method not allowed" }, 405);
   }
 
-  if (path === "/" || path === "/health") {
+  if (path === "/") {
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BioClim-Synth v${VERSION} — Biotech &amp; Climate-Tech Literature Synthesizer</title>
+  <style>
+    body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#0b1120;color:#f1f5f9;line-height:1.5}
+    .wrap{max-width:960px;margin:0 auto;padding:2rem 1.25rem}
+    h1{margin:0 0 .4rem;color:#14b8a6}
+    .muted{color:#94a3b8}
+    .row{display:flex;gap:.5rem;margin:1rem 0;flex-wrap:wrap}
+    input{flex:1;min-width:240px;padding:.7rem .9rem;border-radius:8px;border:1px solid #334155;background:#111827;color:#f1f5f9}
+    button{padding:.7rem 1.1rem;border:none;border-radius:8px;background:#14b8a6;color:#042f2e;font-weight:700;cursor:pointer}
+    .card{background:#111827;border:1px solid #334155;border-radius:10px;padding:1rem;margin:.8rem 0}
+    a{color:#14b8a6;text-decoration:none} a:hover{text-decoration:underline}
+    .pill{display:inline-block;font-size:.75rem;padding:.15rem .5rem;border-radius:999px;background:#1e293b;border:1px solid #334155;margin-right:.35rem}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>BioClim-Synth v${VERSION}</h1>
+    <p class="muted">Live federated Biotech &amp; Climate-Tech literature synthesizer across <strong>EuropePMC</strong>, <strong>arXiv</strong>, and <strong>OpenAlex</strong>. <a href="/health">/health</a> &middot; <a href="/api/briefs">/api/briefs</a> &middot; <a href="${REPO_URL}" target="_blank" rel="noopener">GitHub</a></p>
+    <form id="f" class="row">
+      <input id="q" placeholder="Search e.g. synthetic carbon fixation, methanotroph, PETase..." required />
+      <button type="submit">Search Live</button>
+    </form>
+    <div id="meta" class="muted"></div>
+    <div id="out"></div>
+  </div>
+  <script>
+    const out = document.getElementById('out');
+    const meta = document.getElementById('meta');
+    async function run(q) {
+      meta.textContent = 'Querying EuropePMC, arXiv, and OpenAlex...';
+      out.textContent = '';
+      const r = await fetch('/api/search?q=' + encodeURIComponent(q) + '&sources=europepmc,arxiv,openalex&limit=12');
+      const d = await r.json();
+      meta.textContent = d.ok ? 'Found ' + d.count + ' deduplicated papers.' : ('Error: ' + d.error);
+      for (const p of (d.papers || [])) {
+        const c = document.createElement('div'); c.className = 'card';
+        const a = document.createElement('a'); a.href = p.url || '#'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = p.title;
+        const h = document.createElement('div'); h.style.fontWeight = '700'; h.appendChild(a); c.appendChild(h);
+        const m = document.createElement('div'); m.className = 'muted'; m.textContent = (p.journal || '') + ' (' + (p.year || 'n.d.') + ') · Citations: ' + (p.citations || 0) + ' · Signal: ' + p.signalScore + '/100'; c.appendChild(m);
+        const s = document.createElement('div'); s.style.marginTop = '.4rem';
+        for (const src of (p.sources || [p.source])) { const sp = document.createElement('span'); sp.className = 'pill'; sp.textContent = src; s.appendChild(sp); }
+        c.appendChild(s); out.appendChild(c);
+      }
+    }
+    document.getElementById('f').addEventListener('submit', e => { e.preventDefault(); run(document.getElementById('q').value); });
+  </script>
+</body>
+</html>`;
+    return new Response(html, {
+      status: 200,
+      headers: { "Content-Type": "text/html; charset=utf-8", ...CORS_HEADERS },
+    });
+  }
+
+  if (path === "/health") {
     return jsonResponse({
       ok: true,
       service: "bioclim-synth",
       version: VERSION,
+      repo_url: REPO_URL,
+      pages_url: PAGES_URL,
+      sources: ["europepmc", "arxiv", "openalex"],
       description:
-        "Cross-disciplinary Biotech & Climate-Tech Literature Synthesizer backed by live EuropePMC & arXiv APIs.",
+        "Cross-disciplinary Biotech & Climate-Tech Literature Synthesizer backed by live EuropePMC, arXiv & OpenAlex APIs.",
       endpoints: [
+        "GET /",
         "GET /health",
         "GET /api/briefs",
-        "GET /api/search?q=<query>&sources=europepmc,arxiv&limit=15&sort=signal|recent|citations",
+        "GET /api/search?q=<query>&sources=europepmc,arxiv,openalex&limit=15&sort=signal|recent|citations",
       ],
       briefCount: SYNTHESIS_BRIEFS.length,
     });
@@ -658,24 +827,28 @@ async function handleRequest(request, { fetchImpl = fetch } = {}) {
       );
     }
 
-    const rawSources = (url.searchParams.get("sources") || "europepmc,arxiv")
+    const rawSources = (url.searchParams.get("sources") || "europepmc,arxiv,openalex")
       .toLowerCase()
       .split(",")
       .map((s) => s.trim())
-      .filter((s) => s === "europepmc" || s === "arxiv");
+      .filter((s) => s === "europepmc" || s === "arxiv" || s === "openalex");
 
-    const sources = rawSources.length > 0 ? [...new Set(rawSources)] : ["europepmc", "arxiv"];
+    const sources = rawSources.length > 0 ? [...new Set(rawSources)] : ["europepmc", "arxiv", "openalex"];
     const limit = Math.max(1, Math.min(25, Number.parseInt(url.searchParams.get("limit") || "15", 10) || 15));
     const sortBy = ["signal", "recent", "citations"].includes(url.searchParams.get("sort"))
       ? url.searchParams.get("sort")
       : "signal";
 
-    const perSourceLimit = sources.length > 1 ? Math.ceil(limit * 0.75) : limit;
+    const perSourceLimit = sources.length > 1 ? Math.ceil(limit * 0.6) : limit;
 
     const tasks = sources.map(async (src) => {
       try {
         if (src === "europepmc") {
           const res = await searchEuropePmc(q, { limit: perSourceLimit, fetchImpl });
+          return { source: src, ok: true, ...res };
+        }
+        if (src === "openalex") {
+          const res = await searchOpenAlex(q, { limit: perSourceLimit, fetchImpl });
           return { source: src, ok: true, ...res };
         }
         const res = await searchArxiv(q, { limit: perSourceLimit, fetchImpl });
