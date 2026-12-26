@@ -1,0 +1,55 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "BioClim-Synth API",
+    "version": "1.1.0",
+    "description": "Cross-disciplinary Biotech & Climate-Tech Literature Synthesizer federating EuropePMC, arXiv, and OpenAlex with DOI deduplication and transparent signal scoring.",
+    "license": {
+      "name": "MIT",
+      "url": "https://github.com/TheMoonlightLabs/bioclim-synth/blob/master/LICENSE"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://an-priya-bioclim-synth.moonlightlabs.workers.dev",
+      "description": "Live Cloudflare Worker"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Service health and canonical repository metadata",
+        "responses": {
+          "200": {
+            "description": "Service metadata JSON"
+          }
+        }
+      }
+    },
+    "/api/briefs": {
+      "get": {
+        "summary": "Curated DOI-verified Biotech x Climate-Tech synthesis briefs",
+        "responses": {
+          "200": {
+            "description": "List of curated synthesis briefs"
+          }
+        }
+      }
+    },
+    "/api/search": {
+      "get": {
+        "summary": "Live federated search across EuropePMC, arXiv, and OpenAlex",
+        "parameters": [
+          { "name": "q", "in": "query", "required": true, "schema": { "type": "string", "maxLength": 300 } },
+          { "name": "sources", "in": "query", "required": false, "schema": { "type": "string", "default": "europepmc,arxiv,openalex" } },
+          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 25, "default": 15 } },
+          { "name": "sort", "in": "query", "required": false, "schema": { "type": "string", "enum": ["signal", "recent", "citations"], "default": "signal" } }
+        ],
+        "responses": {
+          "200": { "description": "Deduplicated and scored paper list" },
+          "400": { "description": "Invalid or missing query parameter" }
+        }
+      }
+    }
+  }
+}
