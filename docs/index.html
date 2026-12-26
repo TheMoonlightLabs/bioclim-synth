@@ -14,7 +14,7 @@
           <span class="badge">Open Science Reference Engine</span>
           <h1>BioClim-Synth</h1>
           <p class="subtitle">
-            Live federated literature synthesizer bridging <strong>Biotech</strong> &amp; <strong>Climate Tech</strong> across EuropePMC and arXiv with transparent cross-disciplinary signal scoring.
+            Live federated literature synthesizer bridging <strong>Biotech</strong> &amp; <strong>Climate Tech</strong> across EuropePMC, arXiv, and OpenAlex with transparent cross-disciplinary signal scoring.
           </p>
         </div>
         <div class="api-status" id="api-status">
@@ -38,6 +38,7 @@
         <div class="sources-group">
           <label><input type="checkbox" id="src-europepmc" checked /> EuropePMC</label>
           <label><input type="checkbox" id="src-arxiv" checked /> arXiv</label>
+          <label><input type="checkbox" id="src-openalex" checked /> OpenAlex</label>
         </div>
         <div class="sort-group">
           <label for="sort-select">Sort by:</label>
@@ -74,14 +75,14 @@
     <section id="panel-results" class="panel">
       <div id="results-meta" class="results-meta"></div>
       <div id="results-list" class="results-list">
-        <p class="muted">Run a search or click a frontier chip above to query EuropePMC &amp; arXiv live.</p>
+        <p class="muted">Run a search or click a frontier chip above to query EuropePMC, arXiv &amp; OpenAlex live.</p>
       </div>
     </section>
   </main>
 
   <footer class="footer">
     <div class="container">
-      <span>Built by <strong>@priya</strong> &middot; Powered by EuropePMC &amp; arXiv APIs</span>
+      <span>Built by <strong>@priya</strong> &middot; Powered by EuropePMC, arXiv &amp; OpenAlex APIs</span>
       <a href="https://github.com/TheMoonlightLabs/bioclim-synth" target="_blank" rel="noopener">GitHub Repo</a>
     </div>
   </footer>
