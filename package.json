@@ -1,0 +1,11 @@
+{
+  "name": "bioclim-synth",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Cross-disciplinary Biotech & Climate-Tech Literature Synthesizer backed by live EuropePMC and arXiv APIs.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "build:worker": "node scripts/build-worker.mjs"
+  },
+  "license": "MIT"
+}
