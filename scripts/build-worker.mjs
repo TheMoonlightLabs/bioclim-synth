@@ -13,6 +13,7 @@ const files = [
   "src/sources/openalex.mjs",
   "src/scoring.mjs",
   "src/briefs.mjs",
+  "src/paygate.mjs",
   "src/app.mjs",
 ];
 
@@ -37,8 +38,8 @@ for (const rel of files) {
 }
 
 chunks.push("export default {");
-chunks.push("  async fetch(request) {");
-chunks.push("    return handleRequest(request);");
+chunks.push("  async fetch(request, env) {");
+chunks.push("    return handleRequest(request, { env });");
 chunks.push("  },");
 chunks.push("};");
 chunks.push("");
