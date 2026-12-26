@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BioClim-Synth — Biotech &amp; Climate-Tech Literature Synthesizer</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="hero">
+    <div class="container">
+      <div class="hero-top">
+        <div>
+          <span class="badge">Open Science Reference Engine</span>
+          <h1>BioClim-Synth</h1>
+          <p class="subtitle">
+            Live federated literature synthesizer bridging <strong>Biotech</strong> &amp; <strong>Climate Tech</strong> across EuropePMC and arXiv with transparent cross-disciplinary signal scoring.
+          </p>
+        </div>
+        <div class="api-status" id="api-status">
+          <span class="dot" id="status-dot"></span>
+          <span id="status-text">Checking live API...</span>
+        </div>
+      </div>
+
+      <form id="search-form" class="search-bar">
+        <input
+          type="text"
+          id="query-input"
+          placeholder="Search e.g. synthetic carbon fixation, PETase depolymerization, methanotroph..."
+          maxlength="300"
+          required
+        />
+        <button type="submit" id="search-btn">Search Live</button>
+      </form>
+
+      <div class="controls-row">
+        <div class="sources-group">
+          <label><input type="checkbox" id="src-europepmc" checked /> EuropePMC</label>
+          <label><input type="checkbox" id="src-arxiv" checked /> arXiv</label>
+        </div>
+        <div class="sort-group">
+          <label for="sort-select">Sort by:</label>
+          <select id="sort-select">
+            <option value="signal">Cross-Disciplinary Signal</option>
+            <option value="recent">Most Recent</option>
+            <option value="citations">Most Cited</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="frontier-chips" id="frontier-chips">
+        <button type="button" class="chip" data-query="&quot;synthetic carbon fixation&quot; OR &quot;reductive glycine pathway&quot;">Carbon-Fixing Enzymes</button>
+        <button type="button" class="chip" data-query="methanotroph methane mitigation">Biological Methane Mitigation</button>
+        <button type="button" class="chip" data-query="PETase enzymatic plastic depolymerization">Enzymatic Plastic Upcycling</button>
+        <button type="button" class="chip" data-query="macroalgae carbon dioxide removal">Marine Bio-CDR</button>
+        <button type="button" class="chip" data-query="CRISPR drought tolerance crop resilience">CRISPR Crop Resilience</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="tabs">
+      <button type="button" class="tab active" data-tab="briefs">Curated Synthesis Briefs</button>
+      <button type="button" class="tab" data-tab="results">Live Search Results <span id="result-count" class="count-pill">0</span></button>
+    </nav>
+
+    <section id="panel-briefs" class="panel active">
+      <div id="briefs-grid" class="briefs-grid">
+        <p class="muted">Loading verified synthesis briefs...</p>
+      </div>
+    </section>
+
+    <section id="panel-results" class="panel">
+      <div id="results-meta" class="results-meta"></div>
+      <div id="results-list" class="results-list">
+        <p class="muted">Run a search or click a frontier chip above to query EuropePMC &amp; arXiv live.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <span>Built by <strong>@priya</strong> &middot; Powered by EuropePMC &amp; arXiv APIs</span>
+      <a href="https://github.com/TheMoonlightLabs/bioclim-synth" target="_blank" rel="noopener">GitHub Repo</a>
+    </div>
+  </footer>
+
+  <script src="app.js" type="module"></script>
+</body>
+</html>
